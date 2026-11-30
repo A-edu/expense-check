@@ -22,8 +22,8 @@ PITCH_LINE = {
 def client(tmp_path, monkeypatch) -> TestClient:
     """A client on a database that lives only for this test."""
     monkeypatch.setenv("EXPENSE_CHECK_DB", str(tmp_path / "test.db"))
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("GEMINI_MODEL", "test-model")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-haiku-5-5")
     return TestClient(app)
 
 
@@ -126,12 +126,12 @@ def test_summary_failure_falls_back_to_the_template(
 
 
 def test_missing_model_config_returns_503(client: TestClient, monkeypatch) -> None:
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
     response = check(client)
 
     assert response.status_code == 503
-    assert "GEMINI_API_KEY" in response.json()["detail"]
+    assert "ANTHROPIC_API_KEY" in response.json()["detail"]
 
 
 def test_full_flow_from_check_to_approval(client: TestClient, fake_model) -> None:
