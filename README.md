@@ -32,7 +32,7 @@ The API tests use a temporary database and fake the model, so no network is need
     uvicorn app.main:app --reload
 
 Then open <http://localhost:8000/> to submit a claim and <http://localhost:8000/review> to
-work the review queue. Both pages are plain HTML in `app/static/` and talk to the JSON API.
+work the review queue, and <http://localhost:8000/policy> to show the policy. The pages are plain HTML in `app/static/` and talk to the JSON API.
 
 ## Send the pitch example
 
@@ -46,11 +46,16 @@ The response is a draft claim flagged with MEAL-01 and RCPT-01.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| POST | `/api/claims/check` | Extract, check and summarise the text; stores a draft |
+| GET | `/api/policy` | The policy the rules engine checks against (`app/policy.json`) |
+| POST | `/api/claims/check` | Extract, check and summarise the text; stores a draft. Optional `replaces_id` resubmits a returned claim |
 | POST | `/api/claims/{id}/submit` | Move a draft to submitted |
-| GET | `/api/claims?status=submitted` | List claims, newest first, without lines |
-| GET | `/api/claims/{id}` | One claim with its lines, flags and decisions |
+| GET | `/api/claims?status=&submitted_by=` | List claims, newest first, without lines; both filters optional |
+| GET | `/api/claims/{id}` | One claim with its lines, flags, decisions, original text and resubmission links |
 | POST | `/api/claims/{id}/decision` | `approve` or `return` a submitted claim |
+
+Returning a claim needs a comment. Approving a claim that has violations needs a
+reason in `comment`, saved with the decision. A returned claim can be resubmitted
+once, by the person who sent it.
 
 A claim's status is one of `draft`, `submitted`, `approved`, `returned`. Flags and counts
 come only from the rules engine; the model never sets them.
