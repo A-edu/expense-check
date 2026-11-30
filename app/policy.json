@@ -1,40 +1,126 @@
 {
-  "version": "2026-11-v1",
+  "version": "2026-11-v2",
+  "title": "Travel and expense policy",
+  "effective": "2026-11-30",
   "currency": "SAR",
+  "categories": {
+    "meal": {"label": "Meal", "description": "Food and drink for staff while working or travelling, including team meals."},
+    "entertainment": {"label": "Client entertainment", "description": "Meals or events where clients or partners are the guests."},
+    "taxi": {"label": "Taxi", "description": "Taxis and ride-hailing trips."},
+    "flight": {"label": "Flight", "description": "Air tickets, one line per ticket."},
+    "hotel": {"label": "Hotel", "description": "Hotel and serviced-apartment stays, priced for the whole stay."},
+    "car_rental": {"label": "Car rental", "description": "Rental cars, priced for the whole rental."},
+    "fuel": {"label": "Fuel", "description": "Fuel for a rental or pool car used for work."},
+    "parking": {"label": "Parking", "description": "Parking fees during work trips or client visits."},
+    "training": {"label": "Training", "description": "Courses, certifications and conference registration."},
+    "supplies": {"label": "Office supplies", "description": "Stationery, small equipment and other office items."},
+    "phone": {"label": "Phone and internet", "description": "Work mobile bills, data packages and roaming."},
+    "gift": {"label": "Client gift", "description": "Gifts given to clients or partners."},
+    "personal": {"label": "Personal", "description": "Anything for personal use: laundry, minibar, fines, personal shopping."},
+    "other": {"label": "Other", "description": "Anything that fits no other category."}
+  },
   "rules": [
     {
       "id": "MEAL-01",
       "type": "max_per_person",
       "category": "meal",
       "limit": 150,
-      "text": "A meal line is capped at 150 SAR per person."
+      "text": "Meals are capped at 150 SAR per person."
+    },
+    {
+      "id": "ENT-01",
+      "type": "max_per_person",
+      "category": "entertainment",
+      "limit": 300,
+      "text": "Client entertainment is capped at 300 SAR per person, guests and staff included."
     },
     {
       "id": "TAXI-01",
       "type": "max_per_line",
       "category": "taxi",
       "limit": 100,
-      "text": "A taxi line is capped at 100 SAR per line."
+      "text": "A taxi trip is capped at 100 SAR."
+    },
+    {
+      "id": "FLIGHT-01",
+      "type": "max_per_line",
+      "category": "flight",
+      "limit": 2500,
+      "text": "A flight ticket is capped at 2,500 SAR, which covers economy class."
     },
     {
       "id": "HOTEL-01",
       "type": "max_per_night",
       "category": "hotel",
       "limit": 600,
-      "text": "A hotel line is capped at 600 SAR per night."
+      "text": "Hotels are capped at 600 SAR per night."
+    },
+    {
+      "id": "CAR-01",
+      "type": "max_per_day",
+      "category": "car_rental",
+      "limit": 250,
+      "text": "Car rental is capped at 250 SAR per day."
+    },
+    {
+      "id": "FUEL-01",
+      "type": "max_per_line",
+      "category": "fuel",
+      "limit": 300,
+      "text": "A fuel purchase is capped at 300 SAR."
+    },
+    {
+      "id": "PARK-01",
+      "type": "max_per_line",
+      "category": "parking",
+      "limit": 80,
+      "text": "A parking fee is capped at 80 SAR."
+    },
+    {
+      "id": "TRAIN-01",
+      "type": "manual_review",
+      "category": "training",
+      "text": "Training and conference fees need the manager's review, as they are approved in advance."
+    },
+    {
+      "id": "SUP-01",
+      "type": "max_per_line",
+      "category": "supplies",
+      "limit": 200,
+      "text": "An office supplies purchase is capped at 200 SAR."
+    },
+    {
+      "id": "PHONE-01",
+      "type": "max_per_line",
+      "category": "phone",
+      "limit": 150,
+      "text": "A phone or internet bill is capped at 150 SAR."
+    },
+    {
+      "id": "GIFT-01",
+      "type": "max_per_line",
+      "category": "gift",
+      "limit": 200,
+      "text": "A client gift is capped at 200 SAR."
+    },
+    {
+      "id": "PERS-01",
+      "type": "not_allowed",
+      "category": "personal",
+      "text": "Personal expenses are not reimbursed."
     },
     {
       "id": "RCPT-01",
       "type": "receipt_required_above",
       "category": "*",
       "limit": 50,
-      "text": "Any line above 50 SAR requires a receipt."
+      "text": "Any line above 50 SAR needs a receipt."
     },
     {
       "id": "CAT-01",
       "type": "manual_review",
       "category": "other",
-      "text": "A line in the other category is sent for manual review."
+      "text": "Lines that fit no category go to the manager for review."
     }
   ]
 }

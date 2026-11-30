@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from app import db, llm, pipeline
+from app import db, llm, pipeline, rules
 
 load_dotenv()
 
@@ -60,6 +60,17 @@ def staff_page() -> FileResponse:
 @app.get("/review", include_in_schema=False)
 def review_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "review.html", media_type="text/html")
+
+
+@app.get("/policy", include_in_schema=False)
+def policy_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "policy.html", media_type="text/html")
+
+
+@app.get("/api/policy")
+def get_policy() -> dict:
+    """The policy the rules engine checks against, read from app/policy.json."""
+    return rules.load_policy()
 
 
 @app.post("/api/claims/check")

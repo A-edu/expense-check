@@ -11,15 +11,34 @@ from typing import Any, Optional
 
 POLICY_PATH = Path(__file__).with_name("policy.json")
 
-CATEGORIES = ("meal", "taxi", "hotel", "other")
+CATEGORIES = (
+    "meal",
+    "entertainment",
+    "taxi",
+    "flight",
+    "hotel",
+    "car_rental",
+    "fuel",
+    "parking",
+    "training",
+    "supplies",
+    "phone",
+    "gift",
+    "personal",
+    "other",
+)
 
 KNOWN_RULE_TYPES = (
     "max_per_person",
     "max_per_line",
     "max_per_night",
+    "max_per_day",
     "receipt_required_above",
     "manual_review",
+    "not_allowed",
 )
+
+RULE_TYPES_WITHOUT_LIMIT = ("manual_review", "not_allowed")
 
 
 def load_policy(path: Optional[str] = None) -> dict:
@@ -38,8 +57,19 @@ def load_policy(path: Optional[str] = None) -> dict:
         rule_type = rule.get("type")
         if rule_type not in KNOWN_RULE_TYPES:
             raise ValueError(f"unknown rule type for {rule_id}: {rule_type!r}")
-        if rule_type != "manual_review" and not _is_number(rule.get("limit")):
+        if rule_type not in RULE_TYPES_WITHOUT_LIMIT and not _is_number(rule.get("limit")):
             raise ValueError(f"rule {rule_id} needs a numeric limit")
+        category = rule.get("category")
+        if category != "*" and category not in CATEGORIES:
+            raise ValueError(f"rule {rule_id} names an unknown category: {category!r}")
+
+    described = policy.get("categories")
+    if described is not None and set(described) != set(CATEGORIES):
+        missing = sorted(set(CATEGORIES) - set(described))
+        extra = sorted(set(described) - set(CATEGORIES))
+        raise ValueError(
+            f"policy categories must match the engine's: missing {missing}, unknown {extra}"
+        )
     return policy
 
 
@@ -134,6 +164,25 @@ def _check_rule(rule: dict, line: dict, currency: str) -> Optional[dict]:
             return {"rule_id": rule_id, "severity": "violation", "message": message}
         return None
 
+    if rule_type == "max_per_day":
+        # For car rental the nights field carries the number of rental days.
+        if round(amount, 2) > round(limit * line["nights"], 2):
+            per_day = round(amount / line["nights"], 2)
+            message = (
+                f"{rule_id}: {_money(amount, currency)} for {line['nights']} days is "
+                f"{_money(per_day, currency)} per day, above the "
+                f"{_money(limit, currency)} per-day limit."
+            )
+            return {"rule_id": rule_id, "severity": "violation", "message": message}
+        return None
+
+    if rule_type == "not_allowed":
+        message = (
+            f"{rule_id}: {_money(amount, currency)} in category {line['category']!r} "
+            "is not reimbursable."
+        )
+        return {"rule_id": rule_id, "severity": "violation", "message": message}
+
     if rule_type == "receipt_required_above":
         if line["has_receipt"] or amount <= limit:
             return None
@@ -164,7 +213,16 @@ def _flags_for(line: dict, policy: dict) -> list[dict]:
         flag = _check_rule(rule, line, currency)
         if flag is not None:
             flags.append(flag)
-    return flags
+    # A line that cannot be reimbursed at all needs no further findings.
+    blocking = [
+        flag for flag, rule in _with_rules(flags, policy) if rule["type"] == "not_allowed"
+    ]
+    return blocking or flags
+
+
+def _with_rules(flags: list[dict], policy: dict) -> list[tuple]:
+    rules_by_id = {rule["id"]: rule for rule in policy["rules"]}
+    return [(flag, rules_by_id[flag["rule_id"]]) for flag in flags]
 
 
 def check_line(line: dict, policy: dict) -> list[dict]:
