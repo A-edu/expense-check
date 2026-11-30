@@ -117,7 +117,8 @@ button { font: inherit; }
 
 /* Form */
 
-.form { flex: 1 1 340px; max-width: 440px; display: flex; flex-direction: column; gap: 20px; }
+.side { flex: 1 1 340px; max-width: 440px; display: flex; flex-direction: column; gap: 24px; }
+.form { display: flex; flex-direction: column; gap: 20px; }
 .field { display: flex; flex-direction: column; gap: 8px; }
 .field-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 label { font-size: 15px; font-weight: 600; }
@@ -287,6 +288,33 @@ textarea.input { resize: vertical; line-height: 1.5; }
 }
 .confirm svg { animation: pop .35s var(--ease-pop) both; }
 
+/* Resubmission */
+
+.resubmit { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 12px; background: var(--carbon-soft); animation: rise .35s var(--ease-out) both; }
+.resubmit-title { margin: 0; font-weight: 700; color: var(--carbon); }
+.resubmit-comment { margin: 0; font-size: 15px; }
+.resubmit .text-button { align-self: flex-start; }
+
+.replaces { margin: 0 0 18px; padding: 12px 14px; border-radius: 10px; background: var(--carbon-soft); font-size: 14px; line-height: 1.45; }
+.replaces strong { color: var(--carbon); }
+
+/* Your claims */
+
+.mine { display: flex; flex-direction: column; gap: 12px; padding: 24px; }
+.mine-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.mine-title { margin: 0; font-size: 17px; font-weight: 700; }
+.mine-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.mine-item { padding: 14px 0; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; animation: rise .35s var(--ease-out) both; }
+.mine-item:first-child { border-top: none; padding-top: 4px; }
+.mine-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.mine-name { font-weight: 700; }
+.mine-meta { color: var(--muted); font-size: 14px; }
+.mine-note { margin: 0; font-size: 14px; line-height: 1.45; }
+.mine-note--breach { color: var(--breach); }
+.mine-note--muted { color: var(--muted); }
+.mine .pill { padding: 3px 10px; font-size: 13px; }
+.mine-item .button { align-self: flex-start; padding: 8px 14px; font-size: 14px; margin-top: 4px; }
+
 /* Review page */
 
 .toast {
@@ -328,7 +356,10 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .qi-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .qi-row + .qi-row { margin-top: 8px; }
 .qi-name, .qi-total { font-size: 16px; font-weight: 700; }
+.qi-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.qi-total { white-space: nowrap; }
 .qi-when { color: var(--muted); font-size: 13px; }
+.qi-tag { padding: 2px 7px; border-radius: 6px; background: var(--carbon-soft); color: var(--carbon); font-size: 12px; font-weight: 700; }
 
 .chip { padding: 3px 9px; border-radius: 6px; font-size: 13px; font-weight: 700; }
 .chip--breach { background: var(--breach-soft); color: var(--breach); }

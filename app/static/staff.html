@@ -27,7 +27,14 @@
     <p class="lead">Write what you spent. Every line is checked against the expense policy before it reaches your manager.</p>
 
     <div class="layout">
+      <div class="side">
       <form class="panel form" id="check-form" novalidate>
+        <div class="resubmit" id="resubmit-banner" hidden>
+          <p class="resubmit-title" id="resubmit-title"></p>
+          <p class="resubmit-comment" id="resubmit-comment"></p>
+          <button class="text-button" id="resubmit-cancel" type="button">Cancel resubmission</button>
+        </div>
+
         <div class="field">
           <label for="your-name">Your name</label>
           <input class="input" id="your-name" name="your-name" type="text" autocomplete="name">
@@ -47,6 +54,16 @@
         <button class="button button--primary" id="check-button" type="submit">Check claim</button>
         <ol class="steps" id="check-steps" aria-live="polite" hidden></ol>
       </form>
+
+      <section class="panel mine" id="mine" aria-labelledby="mine-title" hidden>
+        <div class="mine-head">
+          <h2 class="mine-title" id="mine-title">Your claims</h2>
+          <button class="text-button" id="mine-refresh" type="button">Refresh</button>
+        </div>
+        <ul class="mine-list" id="mine-list"></ul>
+        <p class="help" id="mine-empty" hidden>Claims you send to your manager appear here.</p>
+      </section>
+      </div>
 
       <section class="claim-column" aria-label="Checked claim">
         <div class="empty" id="claim-empty">

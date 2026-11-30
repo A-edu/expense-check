@@ -197,9 +197,20 @@ function decisionNote(claim) {
   const latest = decisions[decisions.length - 1];
   if (!latest) return null;
   if (latest.decision === "approve") {
-    return h("p", { className: "verdict verdict--ok", text: `Approved on ${shortDate(latest.decided_at)}.` });
+    const reason = latest.comment ? `: ${latest.comment}` : ".";
+    return h("p", { className: "verdict verdict--ok", text: `Approved on ${shortDate(latest.decided_at)}${reason}` });
   }
   return h("p", { className: "verdict verdict--breach", text: `Returned on ${shortDate(latest.decided_at)}: ${latest.comment}` });
+}
+
+function replacesNote(claim) {
+  const original = claim.replaces;
+  if (!original) return null;
+  const when = shortDate(original.returned_at);
+  const comment = original.returned_comment
+    ? ` It was returned${when ? ` on ${when}` : ""} with the comment: “${original.returned_comment}”`
+    : "";
+  return h("p", { className: "replaces" }, h("strong", { text: `Resubmission of claim ${original.id}.` }), comment);
 }
 
 function renderSheet(claim, options) {
@@ -214,6 +225,7 @@ function renderSheet(claim, options) {
         h("p", { className: "sheet-title num", text: `Claim ${claim.id}` }),
         h("p", { className: "sheet-meta", text: meta })),
       pill(claim.status)),
+    replacesNote(claim),
     h("div", { className: "lg lg-head", "aria-hidden": "true" },
       h("span", { text: "Description" }),
       h("span", { className: "wide-only", text: "Category" }),
@@ -273,7 +285,10 @@ function postJSON(url, payload) {
 }
 
 const api = {
-  check: (text, submittedBy) => postJSON("/api/claims/check", { text, submitted_by: submittedBy }),
+  check: (text, submittedBy, replacesId) => postJSON("/api/claims/check", {
+    text, submitted_by: submittedBy, replaces_id: replacesId || null,
+  }),
+  mine: (name) => requestJSON(`/api/claims?submitted_by=${encodeURIComponent(name)}`),
   submit: (id) => postJSON(`/api/claims/${id}/submit`, {}),
   claim: (id) => requestJSON(`/api/claims/${id}`),
   queue: () => requestJSON("/api/claims?status=submitted"),
@@ -308,9 +323,89 @@ function initStaffPage() {
   const claimError = document.getElementById("claim-error");
   const confirm = document.getElementById("claim-confirm");
 
+  const banner = document.getElementById("resubmit-banner");
+  const bannerTitle = document.getElementById("resubmit-title");
+  const bannerComment = document.getElementById("resubmit-comment");
+  const mine = document.getElementById("mine");
+  const mineList = document.getElementById("mine-list");
+  const mineEmpty = document.getElementById("mine-empty");
+
   const STEP_LABELS = ["Reading your lines", "Checking against the policy", "Writing a summary for your manager"];
+  const NAME_KEY = "expense-check-name";
   let claim = null;
   let busy = false;
+  let resubmitting = null;
+  let nameTimer = null;
+
+  function remember(value) {
+    try { localStorage.setItem(NAME_KEY, value); } catch (error) { /* storage unavailable */ }
+  }
+
+  function remembered() {
+    try { return localStorage.getItem(NAME_KEY) || ""; } catch (error) { return ""; }
+  }
+
+  function mineItem(item) {
+    const node = h("li", { className: "mine-item" },
+      h("div", { className: "mine-row" },
+        h("span", { className: "mine-name num", text: `Claim ${item.id}` }),
+        pill(item.status)),
+      h("div", { className: "mine-row" },
+        h("span", { className: "mine-meta num", text: `${money(item.total)} SAR` }),
+        h("span", { className: "mine-meta", text: relativeTime(item.created_at) })));
+
+    if (item.status === "returned" && item.replaced_by_id) {
+      node.append(h("p", { className: "mine-note mine-note--muted", text: `Resubmitted as claim ${item.replaced_by_id}.` }));
+    } else if (item.status === "returned") {
+      node.append(h("p", { className: "mine-note mine-note--breach", text: `Your manager: “${item.decision_comment}”` }));
+      const fix = h("button", { className: "button button--secondary", type: "button", text: "Fix and resubmit" });
+      fix.addEventListener("click", () => startResubmit(item));
+      node.append(fix);
+    } else if (item.status === "approved" && item.decision_comment) {
+      node.append(h("p", { className: "mine-note mine-note--muted", text: `Approved with a reason: “${item.decision_comment}”` }));
+    }
+    return node;
+  }
+
+  async function loadMine() {
+    const who = name.value.trim();
+    if (!who) {
+      mine.hidden = true;
+      return;
+    }
+    try {
+      const items = (await api.mine(who)).filter((item) => item.status !== "draft");
+      mineList.replaceChildren(...items.map(mineItem));
+      mineEmpty.hidden = items.length > 0;
+      mine.hidden = false;
+    } catch (error) {
+      mine.hidden = true;
+    }
+  }
+
+  function setResubmit(original) {
+    resubmitting = original;
+    banner.hidden = !original;
+    if (original) {
+      bannerTitle.textContent = `Resubmitting claim ${original.id}`;
+      bannerComment.textContent = original.comment ? `Your manager: “${original.comment}”` : "";
+      bannerComment.hidden = !original.comment;
+    }
+    checkButton.textContent = original ? "Check fixed claim" : "Check claim";
+  }
+
+  async function startResubmit(item) {
+    show(checkError, "");
+    try {
+      const detail = await api.claim(item.id);
+      text.value = detail.raw_text || "";
+      setResubmit({ id: item.id, comment: item.decision_comment });
+      form.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      text.focus();
+    } catch (error) {
+      show(checkError, errorMessage(error));
+    }
+  }
 
   function renderSteps(active) {
     steps.replaceChildren(...STEP_LABELS.map((label, i) => {
@@ -356,7 +451,8 @@ function initStaffPage() {
     const timers = [setTimeout(() => renderSteps(1), 900), setTimeout(() => renderSteps(2), 1900)];
 
     try {
-      claim = await api.check(what, who);
+      remember(who);
+      claim = await api.check(what, who, resubmitting ? resubmitting.id : null);
       timers.forEach(clearTimeout);
       renderSteps(3);
       await wait(350);
@@ -376,7 +472,7 @@ function initStaffPage() {
       busy = false;
       steps.hidden = true;
       checkButton.disabled = false;
-      checkButton.textContent = "Check claim";
+      checkButton.textContent = resubmitting ? "Check fixed claim" : "Check claim";
     }
   }
 
@@ -391,6 +487,8 @@ function initStaffPage() {
       sendButton.hidden = true;
       confirm.replaceChildren(tickIcon(22, "#1D7048", "#FFFFFF"), `Sent to your manager. Claim ${claim.id} is waiting for review.`);
       confirm.hidden = false;
+      setResubmit(null);
+      loadMine();
     } catch (error) {
       show(claimError, errorMessage(error));
       sendButton.disabled = false;
@@ -406,6 +504,7 @@ function initStaffPage() {
     show(claimError, "");
     show(checkError, "");
     text.value = "";
+    setResubmit(null);
     setEmpty(false);
     empty.hidden = false;
     text.focus();
@@ -420,7 +519,22 @@ function initStaffPage() {
     show(checkError, "");
     text.focus();
   });
-  name.addEventListener("input", () => invalid(name, false));
+  name.addEventListener("input", () => {
+    invalid(name, false);
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => {
+      remember(name.value.trim());
+      loadMine();
+    }, 500);
+  });
+  document.getElementById("resubmit-cancel").addEventListener("click", () => {
+    setResubmit(null);
+    text.value = "";
+    text.focus();
+  });
+  document.getElementById("mine-refresh").addEventListener("click", loadMine);
+  name.value = remembered();
+  loadMine();
   text.addEventListener("input", () => invalid(text, false));
 }
 
@@ -462,7 +576,8 @@ function initReviewPage() {
         "aria-current": claim.id === selectedId ? "true" : "false",
       },
         h("span", { className: "qi-row" },
-          h("span", { className: "qi-name", text: claim.submitted_by || "Unnamed" }),
+          h("span", { className: "qi-name" }, claim.submitted_by || "Unnamed",
+            claim.replaces_id ? h("span", { className: "qi-tag", text: "Resubmitted" }) : null),
           h("span", { className: "qi-total num", text: `${money(claim.total)} SAR` })),
         h("span", { className: "qi-row" },
           chip(claim),
@@ -472,8 +587,15 @@ function initReviewPage() {
     }));
   }
 
+  function defaultHelp() {
+    if (current && current.violation_count > 0) {
+      return `Required. Say why you are returning it, or why you are approving despite ${plural(current.violation_count, "violation")}.`;
+    }
+    return "Required when returning a claim.";
+  }
+
   function setHelp(message) {
-    help.textContent = message || "Required when returning a claim.";
+    help.textContent = message || defaultHelp();
     help.classList.toggle("is-error", Boolean(message));
     if (message) comment.setAttribute("aria-invalid", "true");
     else comment.removeAttribute("aria-invalid");
@@ -499,6 +621,7 @@ function initReviewPage() {
       if (selectedId !== id) return;
       const summary = queue.find((c) => c.id === id);
       slot.replaceChildren(renderSheet(current, { when: summary ? relativeTime(summary.created_at) : "", fresh: true }));
+      setHelp("");
       decision.hidden = false;
     } catch (error) {
       show(queueError, errorMessage(error));
@@ -522,6 +645,12 @@ function initReviewPage() {
     const note = comment.value.trim();
     if (kind === "return" && !note) {
       setHelp(`Add a comment so ${current.submitted_by || "they"} knows what to fix.`);
+      restartAnimation(comment, "shake");
+      comment.focus();
+      return;
+    }
+    if (kind === "approve" && current.violation_count > 0 && !note) {
+      setHelp(`Add a reason for approving despite ${plural(current.violation_count, "violation")}. It is saved with the decision.`);
       restartAnimation(comment, "shake");
       comment.focus();
       return;
@@ -561,7 +690,9 @@ function initReviewPage() {
     await wait(400);
 
     toast.replaceChildren(tickIcon(18, "#FFFFFF", "#151821"),
-      kind === "approve" ? `Claim ${id} approved.` : `Claim ${id} returned to ${who}.`);
+      kind === "approve"
+        ? `Claim ${id} approved${note && current.violation_count > 0 ? " with your reason" : ""}.`
+        : `Claim ${id} returned to ${who}${who.endsWith(".") ? "" : "."}`);
     toast.hidden = false;
     restartAnimation(toast, "toast");
 
