@@ -21,6 +21,17 @@ CLAIM_COLUMNS = (
     "review_count",
     "summary",
     "created_at",
+    "replaces_id",
+)
+
+REPLACED_BY_SQL = (
+    "(SELECT r.id FROM claims r WHERE r.replaces_id = c.id AND r.status != 'draft'"
+    " ORDER BY r.id DESC LIMIT 1) AS replaced_by_id"
+)
+
+LATEST_COMMENT_SQL = (
+    "(SELECT d.comment FROM decisions d WHERE d.claim_id = c.id"
+    " ORDER BY d.id DESC LIMIT 1) AS decision_comment"
 )
 
 STATUS_CHECK = ", ".join(f"'{status}'" for status in STATUSES)
@@ -37,7 +48,8 @@ CREATE TABLE IF NOT EXISTS claims (
     review_count INTEGER NOT NULL,
     summary TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    replaces_id INTEGER REFERENCES claims(id)
 );
 
 CREATE TABLE IF NOT EXISTS lines (
@@ -74,8 +86,16 @@ def connect(path: Optional[str] = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _add_missing_columns(conn)
     conn.commit()
     return conn
+
+
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    """Upgrade a database created before resubmission existed."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(claims)")}
+    if "replaces_id" not in columns:
+        conn.execute("ALTER TABLE claims ADD COLUMN replaces_id INTEGER")
 
 
 def init_db(path: Optional[str] = None) -> None:
@@ -91,13 +111,14 @@ def save_claim(
     raw_text: str,
     checked: dict,
     summary: str,
+    replaces_id: Optional[int] = None,
 ) -> int:
     """Store a checked claim as a draft and return its id."""
     now = _now()
     cursor = conn.execute(
         "INSERT INTO claims (submitted_by, raw_text, status, policy_version, total,"
-        " violation_count, review_count, summary, created_at, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " violation_count, review_count, summary, created_at, updated_at, replaces_id)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             submitted_by,
             raw_text,
@@ -109,6 +130,7 @@ def save_claim(
             summary,
             now,
             now,
+            replaces_id,
         ),
     )
     claim_id = int(cursor.lastrowid)
@@ -134,28 +156,54 @@ def save_claim(
 
 
 def get_claim(conn: sqlite3.Connection, claim_id: int) -> Optional[dict]:
-    """Return one claim with its lines and decisions, or None."""
-    row = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    """Return one claim with its lines, decisions and resubmission links, or None."""
+    row = conn.execute(
+        f"SELECT *, {REPLACED_BY_SQL}, {LATEST_COMMENT_SQL} FROM claims c WHERE id = ?",
+        (claim_id,),
+    ).fetchone()
     if row is None:
         return None
     claim = _claim(row)
+    claim["raw_text"] = row["raw_text"]
     claim["lines"] = _lines(conn, claim_id)
     claim["decisions"] = _decisions(conn, claim_id)
+    claim["replaces"] = _replaces(conn, row["replaces_id"])
     return claim
 
 
-def list_claims(conn: sqlite3.Connection, status: Optional[str] = None) -> list[dict]:
-    """Return claims without their lines, newest first."""
-    if status is None:
-        rows = conn.execute(
-            "SELECT * FROM claims ORDER BY created_at DESC, id DESC"
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT * FROM claims WHERE status = ? ORDER BY created_at DESC, id DESC",
-            (status,),
-        ).fetchall()
+def list_claims(
+    conn: sqlite3.Connection,
+    status: Optional[str] = None,
+    submitted_by: Optional[str] = None,
+) -> list[dict]:
+    """Return claims without their lines, newest first.
+
+    submitted_by matches names case-insensitively, ignoring outer spaces.
+    """
+    where, params = [], []
+    if status is not None:
+        where.append("status = ?")
+        params.append(status)
+    if submitted_by is not None:
+        where.append("lower(trim(submitted_by)) = lower(trim(?))")
+        params.append(submitted_by)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    rows = conn.execute(
+        f"SELECT *, {REPLACED_BY_SQL}, {LATEST_COMMENT_SQL} FROM claims c{clause}"
+        " ORDER BY created_at DESC, id DESC",
+        params,
+    ).fetchall()
     return [_claim(row) for row in rows]
+
+
+def replacement_of(conn: sqlite3.Connection, claim_id: int) -> Optional[int]:
+    """The id of the claim sent in place of claim_id, ignoring drafts, or None."""
+    row = conn.execute(
+        "SELECT id FROM claims WHERE replaces_id = ? AND status != 'draft'"
+        " ORDER BY id DESC LIMIT 1",
+        (claim_id,),
+    ).fetchone()
+    return int(row["id"]) if row else None
 
 
 def set_status(conn: sqlite3.Connection, claim_id: int, status: str) -> None:
@@ -186,7 +234,23 @@ def add_decision(
 
 
 def _claim(row: sqlite3.Row) -> dict:
-    return {name: row[name] for name in CLAIM_COLUMNS}
+    claim = {name: row[name] for name in CLAIM_COLUMNS}
+    claim["replaced_by_id"] = row["replaced_by_id"]
+    claim["decision_comment"] = row["decision_comment"]
+    return claim
+
+
+def _replaces(conn: sqlite3.Connection, replaces_id: Optional[int]) -> Optional[dict]:
+    """The returned claim this one replaces, with the manager's comment."""
+    if replaces_id is None:
+        return None
+    decisions = _decisions(conn, replaces_id)
+    latest = decisions[-1] if decisions else None
+    return {
+        "id": replaces_id,
+        "returned_comment": latest["comment"] if latest else "",
+        "returned_at": latest["decided_at"] if latest else None,
+    }
 
 
 def _lines(conn: sqlite3.Connection, claim_id: int) -> list[dict]:

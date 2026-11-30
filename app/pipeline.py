@@ -1,12 +1,17 @@
 """Run one expense claim through extract -> rules -> summarise and store it."""
 
 from contextlib import closing
+from typing import Optional
 
 from app import db, llm, rules
 
 
-def run_check(text: str, submitted_by: str) -> dict:
-    """Check the text with the model and the rules engine, then store a draft."""
+def run_check(text: str, submitted_by: str, replaces_id: Optional[int] = None) -> dict:
+    """Check the text with the model and the rules engine, then store a draft.
+
+    replaces_id links the draft to the returned claim it is fixing; the caller
+    checks that the link is allowed before spending a model call.
+    """
     lines = llm.extract_lines(text)
     if not lines:
         raise ValueError("No expense lines found in the text.")
@@ -20,6 +25,7 @@ def run_check(text: str, submitted_by: str) -> dict:
             raw_text=text,
             checked=result,
             summary=summary,
+            replaces_id=replaces_id,
         )
         claim = db.get_claim(conn, claim_id)
     if claim is None:

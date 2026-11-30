@@ -31,6 +31,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 class CheckRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     submitted_by: str = ""
+    replaces_id: Optional[int] = None
 
     @field_validator("text")
     @classmethod
@@ -66,8 +67,11 @@ def check_claim(body: CheckRequest) -> dict:
     problem = llm.config_problem()
     if problem is not None:
         raise HTTPException(status_code=503, detail=problem)
+    if body.replaces_id is not None:
+        with closing(db.connect()) as conn:
+            _check_resubmission(conn, body.replaces_id, body.submitted_by)
     try:
-        return pipeline.run_check(body.text, body.submitted_by)
+        return pipeline.run_check(body.text, body.submitted_by, body.replaces_id)
     except llm.LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
@@ -83,15 +87,19 @@ def submit_claim(
         raise HTTPException(
             status_code=409, detail=f"claim is {claim['status']}, not draft"
         )
+    if claim["replaces_id"] is not None:
+        _check_resubmission(conn, claim["replaces_id"], claim["submitted_by"])
     db.set_status(conn, claim_id, "submitted")
     return _claim_or_404(conn, claim_id)
 
 
 @app.get("/api/claims")
 def list_claims(
-    status: Optional[str] = None, conn: sqlite3.Connection = Depends(get_conn)
+    status: Optional[str] = None,
+    submitted_by: Optional[str] = None,
+    conn: sqlite3.Connection = Depends(get_conn),
 ) -> list[dict]:
-    return db.list_claims(conn, status)
+    return db.list_claims(conn, status, submitted_by)
 
 
 @app.get("/api/claims/{claim_id}")
@@ -115,8 +123,42 @@ def decide_claim(
         raise HTTPException(
             status_code=422, detail="returning a claim needs a comment"
         )
+    if body.decision == "approve" and claim["violation_count"] > 0 and not comment:
+        raise HTTPException(
+            status_code=422,
+            detail="approving a claim with violations needs a reason",
+        )
     db.add_decision(conn, claim_id, body.decision, comment)
     return _claim_or_404(conn, claim_id)
+
+
+def _check_resubmission(
+    conn: sqlite3.Connection, original_id: int, submitted_by: str
+) -> None:
+    """Allow a claim to replace original_id only if it was returned to this person."""
+    original = db.get_claim(conn, original_id)
+    if original is None:
+        raise HTTPException(
+            status_code=404, detail=f"claim {original_id} not found"
+        )
+    if original["status"] != "returned":
+        raise HTTPException(
+            status_code=409,
+            detail=f"claim {original_id} is {original['status']};"
+            " only returned claims can be resubmitted",
+        )
+    if original["submitted_by"].strip().lower() != submitted_by.strip().lower():
+        raise HTTPException(
+            status_code=422,
+            detail=f"claim {original_id} belongs to {original['submitted_by']};"
+            " only they can resubmit it",
+        )
+    replacement = db.replacement_of(conn, original_id)
+    if replacement is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"claim {original_id} was already resubmitted as claim {replacement}",
+        )
 
 
 def _claim_or_404(conn: sqlite3.Connection, claim_id: int) -> dict:
