@@ -1,6 +1,6 @@
 # Expense Check
 
-Turns a short expense text into a checked claim. Gemini extracts the lines, the rules
+Turns a short expense text into a checked claim. Claude extracts the lines, the rules
 engine in `app/rules.py` decides compliance against `app/policy.json`, and the result is
 stored in SQLite and served over a JSON API. Python 3.11+.
 
@@ -13,11 +13,11 @@ stored in SQLite and served over a JSON API. Python 3.11+.
 
 Fill `.env` with your key and model name:
 
-    GEMINI_API_KEY=your-key-here
-    GEMINI_MODEL=your-flash-model-name
+    ANTHROPIC_API_KEY=your-key-here
+    CLAUDE_MODEL=claude-haiku-5-5
     EXPENSE_CHECK_DB=expense_check.db
 
-`GEMINI_API_KEY` and `GEMINI_MODEL` are read from the environment; none is hard-coded.
+`ANTHROPIC_API_KEY` and `CLAUDE_MODEL` are read from the environment; neither is hard-coded.
 If either is missing the server still starts and the check endpoint answers 503.
 `EXPENSE_CHECK_DB` is the SQLite file, created on startup if missing.
 

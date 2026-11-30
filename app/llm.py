@@ -1,6 +1,6 @@
 """The only module that talks to the model.
 
-Extraction and summarising both go through Gemini; nothing here decides
+Extraction and summarising both go through Claude; nothing here decides
 whether a claim complies. The rules engine owns every flag and count.
 """
 
@@ -8,14 +8,15 @@ import json
 import os
 from typing import Any, Optional
 
-from google import genai
-from google.genai import types
+import anthropic
 
 from app.rules import CATEGORIES
 
-REQUIRED_ENV = ("GEMINI_API_KEY", "GEMINI_MODEL")
+REQUIRED_ENV = ("ANTHROPIC_API_KEY", "CLAUDE_MODEL")
 
 FIELDS = ("description", "category", "amount", "people", "nights", "has_receipt")
+
+MAX_TOKENS = 1024
 
 EXTRACT_INSTRUCTION = """You extract expense lines from a short text.
 
@@ -33,21 +34,29 @@ Write at most 3 plain sentences, with no bullets, headings or markdown.
 Mention every rule id that appears in the flags.
 Do not claim anything the flags do not say: no new amounts, categories or outcomes."""
 
-EXTRACT_SCHEMA = types.Schema(
-    type=types.Type.ARRAY,
-    items=types.Schema(
-        type=types.Type.OBJECT,
-        properties={
-            "description": types.Schema(type=types.Type.STRING),
-            "category": types.Schema(type=types.Type.STRING, enum=list(CATEGORIES)),
-            "amount": types.Schema(type=types.Type.NUMBER),
-            "people": types.Schema(type=types.Type.INTEGER),
-            "nights": types.Schema(type=types.Type.INTEGER),
-            "has_receipt": types.Schema(type=types.Type.BOOLEAN),
-        },
-        required=list(FIELDS),
-    ),
-)
+EXTRACT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "lines": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "description": {"type": "string"},
+                    "category": {"type": "string", "enum": list(CATEGORIES)},
+                    "amount": {"type": "number"},
+                    "people": {"type": "integer"},
+                    "nights": {"type": "integer"},
+                    "has_receipt": {"type": "boolean"},
+                },
+                "required": list(FIELDS),
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["lines"],
+    "additionalProperties": False,
+}
 
 
 class LLMError(Exception):
@@ -67,17 +76,14 @@ def extract_lines(text: str) -> list[dict]:
     """Ask the model for the expense lines in text."""
     try:
         client = _client()
-        response = client.models.generate_content(
-            model=os.environ["GEMINI_MODEL"],
-            contents=text,
-            config=types.GenerateContentConfig(
-                system_instruction=EXTRACT_INSTRUCTION,
-                temperature=0,
-                response_mime_type="application/json",
-                response_schema=EXTRACT_SCHEMA,
-            ),
+        response = client.messages.create(
+            model=os.environ["CLAUDE_MODEL"],
+            max_tokens=MAX_TOKENS,
+            system=EXTRACT_INSTRUCTION,
+            messages=[{"role": "user", "content": text}],
+            output_config={"format": {"type": "json_schema", "schema": EXTRACT_SCHEMA}},
         )
-        return _as_lines(response)
+        return _as_lines(_text_of(response))
     except LLMError:
         raise
     except Exception as exc:
@@ -88,15 +94,18 @@ def summarise(checked_claim: dict) -> str:
     """Return at most three sentences about a checked claim, or a template."""
     try:
         client = _client()
-        response = client.models.generate_content(
-            model=os.environ["GEMINI_MODEL"],
-            contents=json.dumps(checked_claim, ensure_ascii=False),
-            config=types.GenerateContentConfig(
-                system_instruction=SUMMARY_INSTRUCTION,
-                temperature=0,
-            ),
+        response = client.messages.create(
+            model=os.environ["CLAUDE_MODEL"],
+            max_tokens=MAX_TOKENS,
+            system=SUMMARY_INSTRUCTION,
+            messages=[
+                {
+                    "role": "user",
+                    "content": json.dumps(checked_claim, ensure_ascii=False),
+                }
+            ],
         )
-        text = (response.text or "").strip()
+        text = _text_of(response).strip()
         if not text:
             raise LLMError("model returned an empty summary")
         return text
@@ -129,29 +138,34 @@ def flagged_rule_ids(checked_claim: dict) -> list[str]:
     return seen
 
 
-def _client() -> genai.Client:
+def _client() -> anthropic.Anthropic:
     problem = config_problem()
     if problem is not None:
         raise LLMError(problem)
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    return anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
 
-def _as_lines(response: Any) -> list[dict]:
+def _text_of(response: Any) -> str:
+    """Join the text blocks of a response, ignoring thinking and tool blocks."""
+    blocks = getattr(response, "content", None) or []
+    return "".join(
+        block.text for block in blocks if getattr(block, "type", None) == "text"
+    )
+
+
+def _as_lines(raw: str) -> list[dict]:
     """Return the model output as a list of line dicts, or raise LLMError."""
-    items = getattr(response, "parsed", None)
-    if items is None:
-        raw = getattr(response, "text", None)
-        if not raw:
-            raise LLMError("model returned no output")
-        try:
-            items = json.loads(raw)
-        except ValueError as exc:
-            raise LLMError("model returned unparseable JSON") from exc
-    if not isinstance(items, list):
+    if not raw:
+        raise LLMError("model returned no output")
+    try:
+        payload = json.loads(raw)
+    except ValueError as exc:
+        raise LLMError("model returned unparseable JSON") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("lines"), list):
         raise LLMError("model did not return a list of expense lines")
 
     lines = []
-    for item in items:
+    for item in payload["lines"]:
         if not isinstance(item, dict):
             raise LLMError("model returned a line that is not an object")
         lines.append({key: item[key] for key in FIELDS if key in item})
