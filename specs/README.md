@@ -9,7 +9,8 @@ handed to the coding agent.
 | [00-product.md](00-product.md) | All | Living document |
 | [01-rules-engine.md](01-rules-engine.md) | M1 | Done, verified |
 | [02-pipeline-and-api.md](02-pipeline-and-api.md) | M1 | Built; 3 open items, real-model check pending |
-| [03-web-pages.md](03-web-pages.md) | M1 | In progress |
+| [03-web-pages.md](03-web-pages.md) | M1 | Done; redesigned 2026-11-30 |
+| [04-resubmit-and-approval.md](04-resubmit-and-approval.md) | M2 | Done, verified |
 
 ## How to write a spec
 
