@@ -294,3 +294,92 @@ def test_load_policy_rejects_missing_limit(tmp_path) -> None:
     )
     with pytest.raises(ValueError):
         load_policy(path)
+
+
+# Policy version 2: more categories and two new rule types
+
+
+def shipped_line(**fields) -> dict:
+    line = {"description": "x", "people": 1, "nights": 1, "has_receipt": True}
+    line.update(fields)
+    return line
+
+
+def shipped_ids(**fields) -> list:
+    return [f["rule_id"] for f in check_line(shipped_line(**fields), load_policy())]
+
+
+def test_shipped_policy_describes_every_category() -> None:
+    from app.rules import CATEGORIES
+
+    described = load_policy()["categories"]
+    assert set(described) == set(CATEGORIES)
+    assert all(entry["label"] and entry["description"] for entry in described.values())
+
+
+def test_every_shipped_category_can_be_checked() -> None:
+    from app.rules import CATEGORIES
+
+    for category in CATEGORIES:
+        check_line(shipped_line(category=category, amount=10), load_policy())
+
+
+def test_car_rental_is_capped_per_day() -> None:
+    assert shipped_ids(category="car_rental", amount=750, nights=3) == []
+    assert shipped_ids(category="car_rental", amount=750.01, nights=3) == ["CAR-01"]
+
+
+def test_entertainment_has_its_own_per_person_cap() -> None:
+    assert shipped_ids(category="entertainment", amount=1200, people=4) == []
+    assert shipped_ids(category="entertainment", amount=1200.01, people=4) == ["ENT-01"]
+    assert shipped_ids(category="meal", amount=1200, people=4) == ["MEAL-01"]
+
+
+def test_new_per_line_caps() -> None:
+    cases = {
+        "flight": (2500, "FLIGHT-01"),
+        "fuel": (300, "FUEL-01"),
+        "parking": (80, "PARK-01"),
+        "supplies": (200, "SUP-01"),
+        "phone": (150, "PHONE-01"),
+        "gift": (200, "GIFT-01"),
+    }
+    for category, (limit, rule_id) in cases.items():
+        assert shipped_ids(category=category, amount=limit) == [], category
+        assert shipped_ids(category=category, amount=limit + 1) == [rule_id], category
+
+
+def test_training_goes_to_review() -> None:
+    flags = check_line(shipped_line(category="training", amount=900), load_policy())
+    assert [(f["rule_id"], f["severity"]) for f in flags] == [("TRAIN-01", "review")]
+
+
+def test_personal_is_never_reimbursed_and_needs_nothing_else() -> None:
+    flags = check_line(
+        shipped_line(category="personal", amount=120, has_receipt=False), load_policy()
+    )
+    assert [(f["rule_id"], f["severity"]) for f in flags] == [("PERS-01", "violation")]
+
+
+def test_not_allowed_needs_no_limit(tmp_path) -> None:
+    path = tmp_path / "policy.json"
+    path.write_text(
+        '{"version": "t", "rules": [{"id": "P-01", "type": "not_allowed", "category": "personal"}]}'
+    )
+    assert load_policy(str(path))["rules"][0]["id"] == "P-01"
+
+
+def test_rule_with_unknown_category_is_rejected(tmp_path) -> None:
+    path = tmp_path / "policy.json"
+    path.write_text(
+        '{"version": "t", "rules": [{"id": "X-01", "type": "max_per_line", "category": "snacks", "limit": 5}]}'
+    )
+    with pytest.raises(ValueError):
+        load_policy(str(path))
+
+
+def test_policy_categories_must_match_the_engine(tmp_path) -> None:
+    path = tmp_path / "policy.json"
+    path.write_text('{"version": "t", "categories": {"meal": {}}, "rules": []}')
+    with pytest.raises(ValueError):
+        load_policy(str(path))

@@ -315,3 +315,18 @@ def test_pages_are_served_as_html(client: TestClient) -> None:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/html")
         assert "Expense Check" in response.text
+
+
+def test_policy_is_served_as_json(client: TestClient) -> None:
+    response = client.get("/api/policy")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["version"] == rules.load_policy()["version"]
+    assert {r["id"] for r in body["rules"]} >= {"MEAL-01", "RCPT-01", "PERS-01"}
+    assert "car_rental" in body["categories"]
+
+
+def test_policy_page_is_served_as_html(client: TestClient) -> None:
+    response = client.get("/policy")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
