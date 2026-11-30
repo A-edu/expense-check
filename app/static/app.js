@@ -12,7 +12,23 @@ const STATUS = {
   returned: { label: "Returned", tone: "breach" },
 };
 
-const CATEGORY = { meal: "Meal", taxi: "Taxi", hotel: "Hotel", other: "Other" };
+/* Labels match app/policy.json; refreshed from /api/policy when a page loads. */
+const CATEGORY = {
+  meal: "Meal",
+  entertainment: "Client entertainment",
+  taxi: "Taxi",
+  flight: "Flight",
+  hotel: "Hotel",
+  car_rental: "Car rental",
+  fuel: "Fuel",
+  parking: "Parking",
+  training: "Training",
+  supplies: "Office supplies",
+  phone: "Phone and internet",
+  gift: "Client gift",
+  personal: "Personal",
+  other: "Other",
+};
 
 const EXAMPLE = [
   "Dinner for 3, 620 SAR, no receipt",
@@ -144,7 +160,7 @@ function flagMessage(flag) {
 function details(line) {
   const parts = [];
   if (line.people > 1) parts.push(`${line.people} people`);
-  if (line.nights > 1) parts.push(`${line.nights} nights`);
+  if (line.nights > 1) parts.push(line.category === "car_rental" ? `${line.nights} days` : `${line.nights} nights`);
   return parts.join(", ");
 }
 
@@ -293,6 +309,7 @@ const api = {
   claim: (id) => requestJSON(`/api/claims/${id}`),
   queue: () => requestJSON("/api/claims?status=submitted"),
   decide: (id, decision, comment) => postJSON(`/api/claims/${id}/decision`, { decision, comment }),
+  policy: () => requestJSON("/api/policy"),
 };
 
 function errorMessage(error) {
@@ -709,9 +726,102 @@ function initReviewPage() {
   load(false);
 }
 
+/* Policy page */
+
+const RULE_GROUPS = [
+  {
+    title: "Spending limits",
+    note: "An amount exactly at the limit is allowed. Anything above it is flagged.",
+    types: ["max_per_person", "max_per_night", "max_per_day", "max_per_line"],
+  },
+  { title: "Receipts", note: "", types: ["receipt_required_above"] },
+  { title: "Sent to your manager for review", note: "Flagged for a decision, not counted as a violation.", types: ["manual_review"] },
+  { title: "Not reimbursed", note: "", types: ["not_allowed"] },
+];
+
+const LIMIT_UNITS = {
+  max_per_person: "per person",
+  max_per_night: "per night",
+  max_per_day: "per day",
+  max_per_line: "per item",
+  receipt_required_above: "needs a receipt above",
+};
+
+function categoryName(category) {
+  return category === "*" ? "Every line" : CATEGORY[category] || category;
+}
+
+function ruleRow(rule, currency) {
+  const tone = rule.type === "manual_review" ? "review" : "violation";
+  const hasLimit = typeof rule.limit === "number";
+  return h("div", { className: "rule" },
+    h("span", { className: `flag flag--${tone} rule-tag` }, h("span", { className: "tag", text: rule.id })),
+    h("div", { className: "rule-body" },
+      h("p", { className: "rule-text", text: rule.text || "" }),
+      h("p", { className: "rule-scope", text: categoryName(rule.category) })),
+    hasLimit
+      ? h("div", { className: "rule-figure" },
+        h("span", { className: "rule-unit", text: rule.type === "receipt_required_above" ? LIMIT_UNITS[rule.type] : "" }),
+        h("span", { className: "rule-amount num" }, money(rule.limit), " ", h("small", { text: currency })),
+        h("span", { className: "rule-unit", text: rule.type === "receipt_required_above" ? "" : LIMIT_UNITS[rule.type] || "" }))
+      : h("div", { className: "rule-figure" }, h("span", { className: `rule-word rule-word--${tone}`, text: rule.type === "not_allowed" ? "Never" : "Review" })));
+}
+
+function initPolicyPage() {
+  const groups = document.getElementById("rule-groups");
+  const list = document.getElementById("category-list");
+  const meta = document.getElementById("policy-meta");
+  const title = document.getElementById("policy-title");
+  const failure = document.getElementById("policy-error");
+
+  api.policy().then((policy) => {
+    const currency = policy.currency || "SAR";
+    if (policy.title) title.textContent = policy.title;
+    meta.replaceChildren(
+      h("span", { className: "pill pill--review", text: `Version ${policy.version}` }),
+      policy.effective ? h("span", { text: `In effect from ${shortDate(policy.effective)}` }) : null,
+      h("span", { text: `Amounts in ${currency}` }),
+      h("span", { text: plural(policy.rules.length, "rule") }));
+
+    groups.replaceChildren(...RULE_GROUPS.map((group) => {
+      const rows = policy.rules.filter((rule) => group.types.includes(rule.type));
+      if (!rows.length) return null;
+      return h("section", { className: "rule-group" },
+        h("h3", { className: "rule-group-title", text: group.title }),
+        group.note ? h("p", { className: "help", text: group.note }) : null,
+        rows.map((rule) => ruleRow(rule, currency)));
+    }).filter(Boolean));
+    document.querySelector(".policy-sheet-wrap").append(tearEdge());
+
+    const described = policy.categories || {};
+    list.replaceChildren(...Object.keys(described).map((key) => {
+      const matching = policy.rules.filter((rule) => rule.category === key || rule.category === "*");
+      const blocking = matching.filter((rule) => rule.type === "not_allowed");
+      const applies = blocking.length ? blocking : matching;
+      return h("li", { className: "category" },
+        h("p", { className: "category-name", text: described[key].label || key }),
+        h("p", { className: "category-text", text: described[key].description || "" }),
+        h("p", { className: "category-rules" }, applies.map((rule) =>
+          h("span", { className: `flag flag--${rule.type === "manual_review" ? "review" : "violation"}` },
+            h("span", { className: "tag", text: rule.id })))));
+    }));
+  }).catch((error) => show(failure, errorMessage(error)));
+}
+
+function loadCategoryLabels() {
+  api.policy().then((policy) => {
+    for (const [key, entry] of Object.entries(policy.categories || {})) {
+      if (entry && entry.label) CATEGORY[key] = entry.label;
+    }
+  }).catch(() => { /* keep the built-in labels */ });
+}
+
 /* Start */
 
 document.addEventListener("DOMContentLoaded", () => {
-  if (document.body.dataset.page === "staff") initStaffPage();
-  if (document.body.dataset.page === "review") initReviewPage();
+  const page = document.body.dataset.page;
+  if (page !== "policy") loadCategoryLabels();
+  if (page === "staff") initStaffPage();
+  if (page === "review") initReviewPage();
+  if (page === "policy") initPolicyPage();
 });

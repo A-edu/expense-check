@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expense policy · Expense Check</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&amp;display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-page="policy">
+  <header class="masthead">
+    <a class="brand" href="/">
+      <svg class="brand-mark" width="26" height="31" viewBox="0 0 40 48" aria-hidden="true"><path d="M6 2H34a2 2 0 0 1 2 2V44l-4-3-4 3-4-3-4 3-4-3-4 3-4-3-4 3V4a2 2 0 0 1 2-2Z" fill="#3138D6"/><path d="M12.5 23.5l5.5 5.5 10-11" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Expense Check</span>
+    </a>
+    <nav class="switch" aria-label="Pages">
+      <a class="switch-option" href="/">Submit a claim</a>
+      <a class="switch-option" href="/review">Review claims</a>
+      <a class="switch-option" href="/policy" aria-current="page">Policy</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <h1 class="page-title" id="policy-title">Expense policy</h1>
+    <p class="lead">Every claim is checked against these rules, line by line. The model reads what you spent and picks a category; it never decides what is allowed.</p>
+    <p class="policy-meta" id="policy-meta"></p>
+
+    <ol class="how" aria-label="How a claim is checked">
+      <li class="how-step">
+        <span class="how-num">1</span>
+        <span><strong>The model reads the claim.</strong> Each expense becomes a line with an amount, a category, people or nights, and whether there is a receipt.</span>
+      </li>
+      <li class="how-step">
+        <span class="how-num">2</span>
+        <span><strong>The rules below check every line.</strong> Each finding names the rule it comes from, so it can be traced back to this page.</span>
+      </li>
+      <li class="how-step">
+        <span class="how-num">3</span>
+        <span><strong>Your manager decides.</strong> Approving a claim that still breaks a rule needs a written reason.</span>
+      </li>
+    </ol>
+
+    <p class="error" id="policy-error" role="alert" hidden></p>
+
+    <div class="policy-layout">
+      <section class="receipt policy-sheet-wrap" aria-labelledby="rules-title">
+        <div class="sheet policy-sheet">
+          <h2 class="policy-h2" id="rules-title">Rules</h2>
+          <div id="rule-groups"></div>
+        </div>
+      </section>
+
+      <section class="policy-categories" aria-labelledby="categories-title">
+        <h2 class="policy-h2" id="categories-title">Categories</h2>
+        <p class="help">The model files each expense under one of these. The tags show which rules apply.</p>
+        <ul class="category-list" id="category-list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
