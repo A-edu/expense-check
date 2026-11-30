@@ -1,18 +1,244 @@
 "use strict";
 
-const STATUS_META = {
+/*
+ * Expense Check pages. Everything shown is built with createElement and
+ * textContent: user text and model output are never inserted as HTML.
+ */
+
+const STATUS = {
   draft: { label: "Draft", tone: "draft" },
   submitted: { label: "Waiting for review", tone: "review" },
   approved: { label: "Approved", tone: "ok" },
   returned: { label: "Returned", tone: "breach" },
 };
 
-const CATEGORY_LABELS = {
-  meal: "Meal",
-  taxi: "Taxi",
-  hotel: "Hotel",
-  other: "Other",
-};
+const CATEGORY = { meal: "Meal", taxi: "Taxi", hotel: "Hotel", other: "Other" };
+
+const EXAMPLE = [
+  "Dinner for 3, 620 SAR, no receipt",
+  "Airport taxi 85 SAR, receipt attached",
+  "Hotel 2 nights, 1300 SAR",
+].join("\n");
+
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* DOM helpers */
+
+function h(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "className") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function svg(viewBox, size, parts) {
+  const ns = "http://www.w3.org/2000/svg";
+  const root = document.createElementNS(ns, "svg");
+  root.setAttribute("viewBox", viewBox);
+  root.setAttribute("width", size);
+  root.setAttribute("height", size);
+  root.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of parts) {
+    const el = document.createElementNS(ns, tag);
+    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+    root.append(el);
+  }
+  return root;
+}
+
+function tickIcon(size, fill, stroke) {
+  return svg("0 0 18 18", size, [
+    ["circle", { cx: 9, cy: 9, r: 9, fill }],
+    ["path", { d: "M5 9.2l2.6 2.6L13 6.4", fill: "none", stroke, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }],
+  ]);
+}
+
+function spinnerIcon() {
+  const icon = svg("0 0 18 18", 18, [
+    ["circle", { cx: 9, cy: 9, r: 7, fill: "none", stroke: "#D9DEE4", "stroke-width": 2.5 }],
+    ["path", { d: "M9 2a7 7 0 0 1 7 7", fill: "none", stroke: "#3138D6", "stroke-width": 2.5, "stroke-linecap": "round" }],
+  ]);
+  icon.classList.add("spinner");
+  return icon;
+}
+
+function pendingIcon() {
+  return svg("0 0 18 18", 18, [["circle", { cx: 9, cy: 9, r: 7, fill: "none", stroke: "#D9DEE4", "stroke-width": 2.5 }]]);
+}
+
+function tearEdge() {
+  const ns = "http://www.w3.org/2000/svg";
+  const root = document.createElementNS(ns, "svg");
+  root.setAttribute("class", "receipt-tear");
+  root.setAttribute("viewBox", "0 0 120 12");
+  root.setAttribute("preserveAspectRatio", "none");
+  root.setAttribute("aria-hidden", "true");
+  const points = ["0,0", "120,0", "120,4"];
+  for (let x = 115; x >= 0; x -= 5) points.push(`${x},${points.length % 2 ? 12 : 4}`);
+  const polygon = document.createElementNS(ns, "polygon");
+  polygon.setAttribute("points", points.join(" "));
+  polygon.setAttribute("fill", "#FFFFFF");
+  root.append(polygon);
+  return root;
+}
+
+function show(node, message) {
+  node.textContent = message || "";
+  node.hidden = !message;
+}
+
+function restartAnimation(node, className) {
+  node.classList.remove(className);
+  void node.offsetWidth;
+  node.classList.add(className);
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, reduceMotion ? 0 : ms));
+
+/* Formatting */
+
+function money(amount) {
+  return Number(amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function plural(count, word) {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+function parseDate(value) {
+  if (!value) return null;
+  const text = /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`;
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function relativeTime(value) {
+  const date = parseDate(value);
+  if (!date) return "";
+  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+function shortDate(value) {
+  const date = parseDate(value);
+  return date ? date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+}
+
+function flagMessage(flag) {
+  return String(flag.message || "").replace(/^[A-Z]+-\d+:\s*/, "");
+}
+
+function details(line) {
+  const parts = [];
+  if (line.people > 1) parts.push(`${line.people} people`);
+  if (line.nights > 1) parts.push(`${line.nights} nights`);
+  return parts.join(", ");
+}
+
+function issues(claim) {
+  const v = claim.violation_count || 0;
+  const r = claim.review_count || 0;
+  if (v) return { tone: "breach", short: plural(v, "violation"), long: `${plural(v, "violation")}, ${r} for review` };
+  if (r) return { tone: "review", short: `${r} for review`, long: `0 violations, ${r} for review` };
+  return { tone: "ok", short: "No issues", long: "No issues found" };
+}
+
+/* The claim sheet */
+
+function pill(status, isNew) {
+  const meta = STATUS[status] || STATUS.draft;
+  return h("span", { className: `pill pill--${meta.tone}${isNew ? " is-new" : ""}`, text: meta.label });
+}
+
+function lineRow(line, index) {
+  const hasReceiptFlag = line.flags.some((f) => f.rule_id === "RCPT-01");
+  const receipt = line.has_receipt ? "Yes" : hasReceiptFlag ? "Missing" : "None";
+  const sub = [CATEGORY[line.category] || line.category, details(line), line.has_receipt ? "with receipt" : `receipt ${receipt.toLowerCase()}`]
+    .filter(Boolean).join(", ");
+
+  const notes = h("div", { className: "line-notes" });
+  for (const flag of line.flags) {
+    const tone = flag.severity === "review" ? "review" : "violation";
+    notes.append(h("p", { className: `flag flag--${tone}` },
+      h("span", { className: "tag", text: flag.rule_id }),
+      h("span", { text: flagMessage(flag) })));
+  }
+  if (!line.flags.length) {
+    notes.append(h("p", { className: "clear" }, tickIcon(16, "#E6F3EC", "#1D7048"), "Within policy"));
+  }
+
+  const row = h("div", { className: "line" },
+    h("div", { className: "lg" },
+      h("span", { className: "line-desc" }, line.description, h("span", { className: "line-sub", text: sub })),
+      h("span", { className: "line-muted wide-only", text: CATEGORY[line.category] || line.category }),
+      h("span", { className: "line-muted wide-only", text: details(line) }),
+      h("span", { className: `wide-only ${hasReceiptFlag ? "line-missing" : line.has_receipt ? "" : "line-muted"}`, text: receipt }),
+      h("span", { className: "amount num", text: money(line.amount) })),
+    notes);
+  row.style.animationDelay = `${120 + index * 130}ms`;
+  return row;
+}
+
+function decisionNote(claim) {
+  const decisions = claim.decisions || [];
+  const latest = decisions[decisions.length - 1];
+  if (!latest) return null;
+  if (latest.decision === "approve") {
+    return h("p", { className: "verdict verdict--ok", text: `Approved on ${shortDate(latest.decided_at)}.` });
+  }
+  return h("p", { className: "verdict verdict--breach", text: `Returned on ${shortDate(latest.decided_at)}: ${latest.comment}` });
+}
+
+function renderSheet(claim, options) {
+  const opts = options || {};
+  const count = issues(claim);
+  const meta = [claim.submitted_by || "Unnamed", opts.when ? `sent ${opts.when}` : "", `policy ${claim.policy_version}`]
+    .filter(Boolean).join(", ");
+
+  const sheet = h("article", { className: "sheet", "aria-label": `Claim ${claim.id}` },
+    h("div", { className: "sheet-head" },
+      h("div", {},
+        h("p", { className: "sheet-title num", text: `Claim ${claim.id}` }),
+        h("p", { className: "sheet-meta", text: meta })),
+      pill(claim.status)),
+    h("div", { className: "lg lg-head", "aria-hidden": "true" },
+      h("span", { text: "Description" }),
+      h("span", { className: "wide-only", text: "Category" }),
+      h("span", { className: "wide-only", text: "Details" }),
+      h("span", { className: "wide-only", text: "Receipt" }),
+      h("span", { className: "amount", text: "Amount" })),
+    claim.lines.map(lineRow),
+    h("div", { className: "sheet-foot" },
+      h("span", { className: `counts counts--${count.tone}`, text: count.long }),
+      h("span", { className: "total num" }, money(claim.total), " ", h("small", { text: "SAR" }))),
+    h("div", { className: "summary" },
+      h("h3", { text: "Summary" }),
+      h("p", { text: claim.summary }),
+      h("p", { className: "summary-note", text: "Written by the model from the flags above. The flags come from the policy, not the model." })),
+    decisionNote(claim));
+
+  return h("div", { className: `receipt${opts.fresh ? " is-fresh" : ""}` }, sheet, tearEdge());
+}
+
+function replacePill(slot, status) {
+  const old = slot.querySelector(".pill");
+  if (old) old.replaceWith(pill(status, true));
+}
+
+/* API */
 
 class ApiError extends Error {
   constructor(status, detail) {
@@ -22,295 +248,44 @@ class ApiError extends Error {
   }
 }
 
-/* Small DOM helpers */
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined && text !== null) {
-    node.textContent = text;
-  }
-  return node;
-}
-
-function cell(label, text) {
-  const node = element("td", `cell-${label}`, text);
-  node.dataset.label = label.charAt(0).toUpperCase() + label.slice(1);
-  return node;
-}
-
-function showMessage(node, message) {
-  node.textContent = message;
-  node.hidden = message === "";
-}
-
-function money(amount) {
-  return `${Number(amount).toFixed(2)} SAR`;
-}
-
-function plural(count, word) {
-  return count === 1 ? word : `${word}s`;
-}
-
-function formatDate(value) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  return date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-function relativeTime(value) {
-  const then = new Date(value).getTime();
-  if (Number.isNaN(then)) {
-    return "";
-  }
-  const minutes = Math.max(0, Math.round((Date.now() - then) / 60000));
-  if (minutes < 1) {
-    return "just now";
-  }
-  if (minutes < 60) {
-    return `${minutes} min ago`;
-  }
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) {
-    return `${hours} h ago`;
-  }
-  const days = Math.round(hours / 24);
-  if (days < 7) {
-    return `${days} d ago`;
-  }
-  return formatDate(value);
-}
-
-/* Claim sheet */
-
-function statusPill(status) {
-  const meta = STATUS_META[status] || { label: status, tone: "draft" };
-  return element("span", `pill pill--${meta.tone}`, meta.label);
-}
-
-function detailsText(line) {
-  const parts = [];
-  if (line.people > 1) {
-    parts.push(`${line.people} people`);
-  }
-  if (line.nights > 1) {
-    parts.push(`${line.nights} nights`);
-  }
-  return parts.join(", ");
-}
-
-function hasRule(line, ruleId) {
-  return (line.flags || []).some((flag) => flag.rule_id === ruleId);
-}
-
-function tableHead() {
-  const head = document.createElement("thead");
-  const row = document.createElement("tr");
-  ["Description", "Category", "Details", "Receipt", "Amount"].forEach((label) => {
-    row.append(element("th", null, label));
-  });
-  head.append(row);
-  return head;
-}
-
-function lineRow(line) {
-  const row = element("tr", "line-row");
-  const receipt = cell("receipt", line.has_receipt ? "Yes" : "Missing");
-  if (!line.has_receipt && hasRule(line, "RCPT-01")) {
-    receipt.classList.add("text-breach");
-  }
-  row.append(
-    cell("description", line.description),
-    cell("category", CATEGORY_LABELS[line.category] || line.category),
-    cell("details", detailsText(line)),
-    receipt,
-    cell("amount", money(line.amount))
-  );
-  return row;
-}
-
-function flagRow(line) {
-  const row = element("tr", "flag-row");
-  const holder = document.createElement("td");
-  holder.colSpan = 5;
-  const flags = line.flags || [];
-
-  if (flags.length === 0) {
-    holder.append(element("span", "line-ok", "Within policy"));
-  } else {
-    const list = element("ul", "flag-list");
-    flags.forEach((flag) => {
-      const item = element("li", `flag flag--${flag.severity}`);
-      item.append(
-        element("span", "rule-tag", flag.rule_id),
-        element("span", "flag-message", flag.message)
-      );
-      list.append(item);
-    });
-    holder.append(list);
-  }
-
-  row.append(holder);
-  return row;
-}
-
-function issueSummary(claim) {
-  const violations = Number(claim.violation_count || 0);
-  const review = Number(claim.review_count || 0);
-  if (violations === 0 && review === 0) {
-    return element("span", "text-ok", "No issues found");
-  }
-  return element(
-    "span",
-    "issues-text",
-    `${violations} ${plural(violations, "violation")}, ${review} for review`
-  );
-}
-
-function tableFoot(claim) {
-  const foot = document.createElement("tfoot");
-
-  const totalRow = element("tr", "total-row");
-  const totalLabel = element("th", null, "Total");
-  totalLabel.colSpan = 4;
-  totalLabel.scope = "row";
-  totalRow.append(totalLabel, element("td", "cell-amount", money(claim.total)));
-
-  const issuesRow = element("tr", "issues-row");
-  const issues = document.createElement("td");
-  issues.colSpan = 5;
-  issues.append(issueSummary(claim));
-  issuesRow.append(issues);
-
-  foot.append(totalRow, issuesRow);
-  return foot;
-}
-
-function latestDecision(claim) {
-  const decisions = claim.decisions || [];
-  return decisions.length > 0 ? decisions[decisions.length - 1] : null;
-}
-
-function decisionLine(decision) {
-  const approved = decision.decision === "approve";
-  const action = approved ? "Approved" : "Returned";
-  const comment = decision.comment ? `: ${decision.comment}` : "";
-  return element(
-    "p",
-    `sheet-decision sheet-decision--${approved ? "approved" : "returned"}`,
-    `${action} on ${formatDate(decision.decided_at)}${comment}`
-  );
-}
-
-function claimSummary(claim) {
-  const section = element("section", "sheet-summary");
-  section.append(
-    element("h3", "section-title", "Summary"),
-    element("p", "sheet-summary-text", claim.summary),
-    element("p", "sheet-note", "Written by the model from the flags above.")
-  );
-  return section;
-}
-
-function renderClaimSheet(claim) {
-  const sheet = element("article", "sheet");
-
-  const head = element("header", "sheet-head");
-  const identity = element("div", "sheet-identity");
-  identity.append(
-    element("h2", "sheet-title", `Claim #${claim.id}`),
-    element("p", "sheet-meta", `Submitted by ${claim.submitted_by || "unknown"}`),
-    element("p", "sheet-meta", `Policy version ${claim.policy_version}`)
-  );
-  head.append(identity, statusPill(claim.status));
-  sheet.append(head);
-
-  const table = element("table", "claim-table");
-  const body = document.createElement("tbody");
-  (claim.lines || []).forEach((line) => {
-    body.append(lineRow(line), flagRow(line));
-  });
-  table.append(tableHead(), body, tableFoot(claim));
-  sheet.append(table, claimSummary(claim));
-
-  const decision = latestDecision(claim);
-  if (decision !== null) {
-    sheet.append(decisionLine(decision));
-  }
-  return sheet;
-}
-
-/* API */
-
 async function requestJSON(url, options) {
   let response;
   try {
     response = await fetch(url, options);
   } catch (error) {
-    throw new ApiError(0, "Could not reach the server. Is it running?");
+    throw new ApiError(0, "");
   }
-  if (!response.ok) {
-    throw new ApiError(response.status, await readDetail(response));
-  }
+  if (!response.ok) throw new ApiError(response.status, await readDetail(response));
   return response.json();
 }
 
 async function readDetail(response) {
   try {
     const body = await response.json();
-    return typeof body.detail === "string" ? body.detail : "";
-  } catch (error) {
-    return "";
-  }
+    if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail) && body.detail[0] && body.detail[0].msg) return body.detail[0].msg;
+  } catch (error) { /* no JSON body */ }
+  return "";
 }
 
 function postJSON(url, payload) {
-  return requestJSON(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  return requestJSON(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
 }
 
-function checkClaim(text, submittedBy) {
-  return postJSON("/api/claims/check", { text, submitted_by: submittedBy });
-}
-
-function submitClaim(id) {
-  return postJSON(`/api/claims/${id}/submit`, {});
-}
-
-function fetchClaim(id) {
-  return requestJSON(`/api/claims/${id}`);
-}
-
-function fetchQueue() {
-  return requestJSON("/api/claims?status=submitted");
-}
-
-function sendDecision(id, decision, comment) {
-  return postJSON(`/api/claims/${id}/decision`, { decision, comment });
-}
+const api = {
+  check: (text, submittedBy) => postJSON("/api/claims/check", { text, submitted_by: submittedBy }),
+  submit: (id) => postJSON(`/api/claims/${id}/submit`, {}),
+  claim: (id) => requestJSON(`/api/claims/${id}`),
+  queue: () => requestJSON("/api/claims?status=submitted"),
+  decide: (id, decision, comment) => postJSON(`/api/claims/${id}/decision`, { decision, comment }),
+};
 
 function errorMessage(error) {
   if (error instanceof ApiError) {
-    if (error.status === 502) {
-      return "The model did not respond. Try again in a moment.";
-    }
-    if (error.status === 0) {
-      return "Could not reach the server. Is it running?";
-    }
-    if (error.detail) {
-      return error.detail;
-    }
+    if (error.status === 0) return "Could not reach the server. Is it running?";
+    if (error.status === 502) return "The model did not respond. Try again in a moment.";
+    if (error.status === 409) return "This claim was already decided.";
+    if (error.detail) return error.detail;
   }
   return "Something went wrong. Try again.";
 }
@@ -319,264 +294,293 @@ function errorMessage(error) {
 
 function initStaffPage() {
   const form = document.getElementById("check-form");
-  if (!form) {
-    return;
-  }
-
-  const nameInput = document.getElementById("your-name");
-  const expensesInput = document.getElementById("expenses");
+  const name = document.getElementById("your-name");
+  const text = document.getElementById("expenses");
   const checkButton = document.getElementById("check-button");
-  const checkStatus = document.getElementById("check-status");
   const checkError = document.getElementById("check-error");
-  const claimEmpty = document.getElementById("claim-empty");
-  const claimSlot = document.getElementById("claim-slot");
-  const claimActions = document.getElementById("claim-actions");
-  const claimStatus = document.getElementById("claim-status");
-  const claimError = document.getElementById("claim-error");
+  const steps = document.getElementById("check-steps");
+  const empty = document.getElementById("claim-empty");
+  const emptyTitle = document.getElementById("empty-title");
+  const emptyBody = document.getElementById("empty-body");
+  const slot = document.getElementById("claim-slot");
+  const actions = document.getElementById("claim-actions");
   const sendButton = document.getElementById("send-button");
-  const newButton = document.getElementById("new-button");
+  const claimError = document.getElementById("claim-error");
+  const confirm = document.getElementById("claim-confirm");
 
+  const STEP_LABELS = ["Reading your lines", "Checking against the policy", "Writing a summary for your manager"];
   let claim = null;
+  let busy = false;
 
-  function renderClaim() {
-    claimSlot.replaceChildren(renderClaimSheet(claim));
-    claimSlot.hidden = false;
-    claimEmpty.hidden = true;
-    claimActions.hidden = false;
+  function renderSteps(active) {
+    steps.replaceChildren(...STEP_LABELS.map((label, i) => {
+      const state = i < active ? "is-done" : i === active ? "is-active" : "";
+      const icon = i < active ? tickIcon(18, "#1D7048", "#FFFFFF") : i === active ? spinnerIcon() : pendingIcon();
+      return h("li", { className: `step ${state}` }, icon, h("span", { text: label }));
+    }));
   }
 
-  async function check() {
+  function setEmpty(checking) {
+    empty.classList.toggle("is-busy", checking);
+    emptyTitle.textContent = checking ? "Checking your claim" : "Your checked claim will appear here";
+    emptyBody.textContent = checking
+      ? "This takes a few seconds."
+      : "Each line comes back with its category, the rule it breaks if any, and a summary for your manager.";
+  }
+
+  function invalid(field, on) {
+    if (on) field.setAttribute("aria-invalid", "true");
+    else field.removeAttribute("aria-invalid");
+  }
+
+  async function check(event) {
+    event.preventDefault();
+    if (busy) return;
+    const who = name.value.trim();
+    const what = text.value.trim();
+    invalid(name, !who);
+    invalid(text, !what);
+    if (!who || !what) {
+      show(checkError, !who ? "Add your name so your manager knows whose claim this is." : "Add at least one expense to check.");
+      (!who ? name : text).focus();
+      return;
+    }
+
+    busy = true;
+    show(checkError, "");
     checkButton.disabled = true;
-    checkButton.textContent = "Checking...";
-    showMessage(checkError, "");
-    showMessage(claimError, "");
-    checkStatus.textContent = "Checking your expenses against the policy.";
+    checkButton.textContent = "Checking…";
+    steps.hidden = false;
+    renderSteps(0);
+    setEmpty(true);
+    const timers = [setTimeout(() => renderSteps(1), 900), setTimeout(() => renderSteps(2), 1900)];
 
     try {
-      claim = await checkClaim(expensesInput.value, nameInput.value.trim());
-      renderClaim();
+      claim = await api.check(what, who);
+      timers.forEach(clearTimeout);
+      renderSteps(3);
+      await wait(350);
+      empty.hidden = true;
+      slot.replaceChildren(renderSheet(claim, { fresh: true }));
+      actions.hidden = false;
       sendButton.hidden = false;
-      claimStatus.textContent = "";
-      checkStatus.textContent = "";
+      sendButton.disabled = false;
+      sendButton.textContent = "Send to manager";
+      show(claimError, "");
+      confirm.hidden = true;
     } catch (error) {
-      showMessage(checkError, errorMessage(error));
-      checkStatus.textContent = "";
+      timers.forEach(clearTimeout);
+      show(checkError, errorMessage(error));
+      setEmpty(false);
     } finally {
+      busy = false;
+      steps.hidden = true;
       checkButton.disabled = false;
       checkButton.textContent = "Check claim";
     }
   }
 
   async function send() {
-    if (claim === null) {
-      return;
-    }
+    if (!claim) return;
     sendButton.disabled = true;
-    showMessage(claimError, "");
-
+    sendButton.textContent = "Sending…";
+    show(claimError, "");
     try {
-      claim = await submitClaim(claim.id);
-      renderClaim();
+      claim = await api.submit(claim.id);
+      replacePill(slot, "submitted");
       sendButton.hidden = true;
-      claimStatus.textContent = `Sent to manager. Claim #${claim.id} is waiting for review.`;
+      confirm.replaceChildren(tickIcon(22, "#1D7048", "#FFFFFF"), `Sent to your manager. Claim ${claim.id} is waiting for review.`);
+      confirm.hidden = false;
     } catch (error) {
-      showMessage(claimError, errorMessage(error));
-    } finally {
+      show(claimError, errorMessage(error));
       sendButton.disabled = false;
+      sendButton.textContent = "Send to manager";
     }
   }
 
   function reset() {
     claim = null;
-    form.reset();
-    claimSlot.replaceChildren();
-    claimSlot.hidden = true;
-    claimActions.hidden = true;
-    claimEmpty.hidden = false;
-    checkStatus.textContent = "";
-    claimStatus.textContent = "";
-    showMessage(checkError, "");
-    showMessage(claimError, "");
-    nameInput.focus();
+    slot.replaceChildren();
+    actions.hidden = true;
+    confirm.hidden = true;
+    show(claimError, "");
+    show(checkError, "");
+    text.value = "";
+    setEmpty(false);
+    empty.hidden = false;
+    text.focus();
   }
 
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (!form.reportValidity()) {
-      return;
-    }
-    check();
-  });
+  form.addEventListener("submit", check);
   sendButton.addEventListener("click", send);
-  newButton.addEventListener("click", reset);
+  document.getElementById("new-button").addEventListener("click", reset);
+  document.getElementById("example-button").addEventListener("click", () => {
+    text.value = EXAMPLE;
+    invalid(text, false);
+    show(checkError, "");
+    text.focus();
+  });
+  name.addEventListener("input", () => invalid(name, false));
+  text.addEventListener("input", () => invalid(text, false));
 }
 
 /* Review page */
 
 function initReviewPage() {
-  const queueList = document.getElementById("queue");
-  if (!queueList) {
-    return;
-  }
-
+  const list = document.getElementById("queue-list");
+  const count = document.getElementById("queue-count");
   const queueEmpty = document.getElementById("queue-empty");
   const queueError = document.getElementById("queue-error");
-  const claimEmpty = document.getElementById("review-empty");
-  const claimSlot = document.getElementById("review-slot");
-  const decisionPanel = document.getElementById("decision-panel");
-  const commentInput = document.getElementById("comment");
-  const decisionError = document.getElementById("decision-error");
-  const decisionStatus = document.getElementById("decision-status");
+  const slot = document.getElementById("claim-slot");
+  const decision = document.getElementById("decision");
+  const comment = document.getElementById("comment");
+  const help = document.getElementById("comment-help");
   const approveButton = document.getElementById("approve-button");
   const returnButton = document.getElementById("return-button");
+  const decisionError = document.getElementById("decision-error");
+  const allDone = document.getElementById("all-done");
+  const toast = document.getElementById("toast");
 
   let queue = [];
   let selectedId = null;
+  let current = null;
+  let deciding = false;
 
-  function setBusy(busy) {
-    approveButton.disabled = busy;
-    returnButton.disabled = busy;
-  }
-
-  function queueItem(claim) {
-    const item = document.createElement("li");
-    const button = element("button", "queue-item");
-    button.type = "button";
-    if (claim.id === selectedId) {
-      button.setAttribute("aria-current", "true");
-    }
-    button.append(
-      element("span", "queue-name", claim.submitted_by || "Unknown"),
-      element("span", "queue-total", money(claim.total)),
-      queueIssue(claim),
-      element("span", "queue-time", relativeTime(claim.created_at))
-    );
-    button.addEventListener("click", () => {
-      decisionStatus.textContent = "";
-      selectClaim(claim.id);
-    });
-    item.append(button);
-    return item;
-  }
-
-  function queueIssue(claim) {
-    const violations = Number(claim.violation_count || 0);
-    if (violations === 0) {
-      return element("span", "queue-flag queue-flag--ok", "No issues");
-    }
-    return element(
-      "span",
-      "queue-flag queue-flag--breach",
-      `${violations} ${plural(violations, "violation")}`
-    );
+  function chip(claim) {
+    const info = issues(claim);
+    return h("span", { className: `chip chip--${info.tone}`, text: info.short });
   }
 
   function renderQueue() {
-    queueList.replaceChildren();
-    queue.forEach((claim) => queueList.append(queueItem(claim)));
-    queueEmpty.hidden = queue.length > 0 || !queueError.hidden;
+    count.textContent = String(queue.length);
+    queueEmpty.hidden = queue.length > 0;
+    list.replaceChildren(...queue.map((claim) => {
+      const item = h("button", {
+        className: "queue-item",
+        type: "button",
+        "data-id": claim.id,
+        "aria-current": claim.id === selectedId ? "true" : "false",
+      },
+        h("span", { className: "qi-row" },
+          h("span", { className: "qi-name", text: claim.submitted_by || "Unnamed" }),
+          h("span", { className: "qi-total num", text: `${money(claim.total)} SAR` })),
+        h("span", { className: "qi-row" },
+          chip(claim),
+          h("span", { className: "qi-when", text: relativeTime(claim.created_at) })));
+      item.addEventListener("click", () => select(claim.id));
+      return item;
+    }));
   }
 
-  function showClaim(claim) {
-    claimSlot.replaceChildren(renderClaimSheet(claim));
-    claimSlot.hidden = false;
-    claimEmpty.hidden = true;
-    decisionPanel.hidden = false;
-    commentInput.value = "";
-    showMessage(decisionError, "");
+  function setHelp(message) {
+    help.textContent = message || "Required when returning a claim.";
+    help.classList.toggle("is-error", Boolean(message));
+    if (message) comment.setAttribute("aria-invalid", "true");
+    else comment.removeAttribute("aria-invalid");
   }
 
-  function clearClaim() {
-    selectedId = null;
-    claimSlot.replaceChildren();
-    claimSlot.hidden = true;
-    decisionPanel.hidden = true;
-    claimEmpty.hidden = queue.length === 0;
-    commentInput.value = "";
-    showMessage(decisionError, "");
-  }
-
-  async function selectClaim(id) {
+  async function select(id) {
+    if (deciding) return;
     selectedId = id;
     renderQueue();
+    setHelp("");
+    show(decisionError, "");
+    comment.value = "";
+    if (id === null) {
+      current = null;
+      slot.replaceChildren();
+      decision.hidden = true;
+      allDone.hidden = queue.length > 0;
+      return;
+    }
+    allDone.hidden = true;
     try {
-      showClaim(await fetchClaim(id));
+      current = await api.claim(id);
+      if (selectedId !== id) return;
+      const summary = queue.find((c) => c.id === id);
+      slot.replaceChildren(renderSheet(current, { when: summary ? relativeTime(summary.created_at) : "", fresh: true }));
+      decision.hidden = false;
     } catch (error) {
-      clearClaim();
-      showMessage(queueError, errorMessage(error));
-      renderQueue();
+      show(queueError, errorMessage(error));
     }
   }
 
-  async function loadQueue(preferredId) {
+  async function load(keepSelection) {
+    show(queueError, "");
     try {
-      queue = await fetchQueue();
-      showMessage(queueError, "");
+      queue = await api.queue();
     } catch (error) {
-      queue = [];
-      showMessage(queueError, errorMessage(error));
-    }
-
-    const preferredIsQueued =
-      preferredId !== undefined &&
-      preferredId !== null &&
-      queue.some((claim) => claim.id === preferredId);
-    if (preferredIsQueued) {
-      selectedId = preferredId;
-    } else if (!queue.some((claim) => claim.id === selectedId)) {
-      selectedId = queue.length > 0 ? queue[0].id : null;
-    }
-    renderQueue();
-
-    if (selectedId === null) {
-      clearClaim();
+      show(queueError, errorMessage(error));
       return;
     }
-    await selectClaim(selectedId);
+    const stillThere = keepSelection && queue.some((c) => c.id === selectedId);
+    await select(stillThere ? selectedId : queue.length ? queue[0].id : null);
   }
 
   async function decide(kind) {
-    if (selectedId === null) {
-      return;
-    }
-    const comment = commentInput.value.trim();
-    showMessage(decisionError, "");
-    decisionStatus.textContent = "";
-
-    if (kind === "return" && comment === "") {
-      showMessage(decisionError, "Add a comment before returning the claim.");
-      commentInput.focus();
+    if (!current || deciding) return;
+    const note = comment.value.trim();
+    if (kind === "return" && !note) {
+      setHelp(`Add a comment so ${current.submitted_by || "they"} knows what to fix.`);
+      restartAnimation(comment, "shake");
+      comment.focus();
       return;
     }
 
-    const position = queue.findIndex((item) => item.id === selectedId);
-    const neighbour = queue[position + 1] || queue[position - 1] || null;
+    deciding = true;
+    setHelp("");
+    approveButton.disabled = true;
+    returnButton.disabled = true;
+    show(decisionError, "");
+    const id = current.id;
+    const who = current.submitted_by || "the submitter";
 
-    setBusy(true);
     try {
-      const claim = await sendDecision(selectedId, kind, comment);
-      const message =
-        kind === "approve"
-          ? "Claim approved."
-          : `Claim returned to ${claim.submitted_by || "the submitter"}.`;
-      await loadQueue(neighbour === null ? null : neighbour.id);
-      decisionStatus.textContent = message;
+      await api.decide(id, kind, note);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        decisionStatus.textContent = "This claim was already decided.";
-        await loadQueue(null);
-      } else {
-        showMessage(decisionError, errorMessage(error));
-      }
-    } finally {
-      setBusy(false);
+      deciding = false;
+      approveButton.disabled = false;
+      returnButton.disabled = false;
+      show(decisionError, errorMessage(error));
+      if (error instanceof ApiError && error.status === 409) await load(false);
+      return;
     }
+
+    const sheet = slot.querySelector(".sheet");
+    replacePill(slot, kind === "approve" ? "approved" : "returned");
+    if (sheet) {
+      sheet.append(h("span", {
+        className: `stamp stamp--${kind === "approve" ? "ok" : "breach"}`,
+        "aria-hidden": "true",
+        text: kind === "approve" ? "Approved" : "Returned",
+      }));
+    }
+    await wait(900);
+    const item = list.querySelector(`[data-id="${id}"]`);
+    if (item) item.classList.add("is-leaving");
+    await wait(400);
+
+    toast.replaceChildren(tickIcon(18, "#FFFFFF", "#151821"),
+      kind === "approve" ? `Claim ${id} approved.` : `Claim ${id} returned to ${who}.`);
+    toast.hidden = false;
+    restartAnimation(toast, "toast");
+
+    deciding = false;
+    approveButton.disabled = false;
+    returnButton.disabled = false;
+    await load(false);
   }
 
   approveButton.addEventListener("click", () => decide("approve"));
   returnButton.addEventListener("click", () => decide("return"));
-  loadQueue();
+  comment.addEventListener("input", () => setHelp(""));
+  document.getElementById("refresh-button").addEventListener("click", () => load(true));
+  load(false);
 }
 
-initStaffPage();
-initReviewPage();
+/* Start */
+
+document.addEventListener("DOMContentLoaded", () => {
+  if (document.body.dataset.page === "staff") initStaffPage();
+  if (document.body.dataset.page === "review") initReviewPage();
+});

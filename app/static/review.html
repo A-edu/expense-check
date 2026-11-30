@@ -4,52 +4,60 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Review claims · Expense Check</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600&amp;display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&amp;display=swap">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body data-page="review">
   <header class="masthead">
-    <div class="masthead-inner">
-      <a class="brand" href="/">Expense Check</a>
-      <nav class="switch" aria-label="Pages">
-        <a class="switch-option" href="/">Submit a claim</a>
-        <a class="switch-option" href="/review" aria-current="page">Review claims</a>
-      </nav>
-    </div>
+    <a class="brand" href="/">
+      <svg class="brand-mark" width="26" height="31" viewBox="0 0 40 48" aria-hidden="true"><path d="M6 2H34a2 2 0 0 1 2 2V44l-4-3-4 3-4-3-4 3-4-3-4 3-4-3-4 3V4a2 2 0 0 1 2-2Z" fill="#3138D6"/><path d="M12.5 23.5l5.5 5.5 10-11" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Expense Check</span>
+    </a>
+    <nav class="switch" aria-label="Pages">
+      <a class="switch-option" href="/">Submit a claim</a>
+      <a class="switch-option" href="/review" aria-current="page">Review claims</a>
+    </nav>
   </header>
 
   <main class="page">
     <h1 class="page-title">Review claims</h1>
+    <p class="lead">Every flag below comes from the written policy. The decision is yours.</p>
+    <p class="toast" id="toast" role="status" hidden></p>
 
-    <div class="layout layout--review">
-      <section class="queue-column" aria-label="Claims waiting for review">
-        <ul class="queue" id="queue"></ul>
-        <p class="empty-state" id="queue-empty">No claims are waiting for review.</p>
-        <p class="error" id="queue-error" aria-live="polite" hidden></p>
-      </section>
+    <div class="layout">
+      <aside class="queue" aria-labelledby="queue-title">
+        <div class="queue-head">
+          <h2 class="queue-title" id="queue-title">Waiting for review</h2>
+          <span class="count" id="queue-count">0</span>
+          <button class="text-button queue-refresh" id="refresh-button" type="button">Refresh</button>
+        </div>
+        <div class="queue-list" id="queue-list"></div>
+        <div class="empty empty--small" id="queue-empty" hidden>
+          <p class="empty-title">No claims are waiting for review.</p>
+          <p class="empty-body">New claims appear here as soon as someone sends one.</p>
+        </div>
+        <p class="error" id="queue-error" role="alert" hidden></p>
+      </aside>
 
       <section class="claim-column" aria-label="Selected claim">
-        <p class="empty-state" id="review-empty">Select a claim from the queue.</p>
-        <div id="review-slot" hidden></div>
-
-        <div class="decision-panel" id="decision-panel" hidden>
-          <div class="field">
-            <label for="comment">Comment</label>
-            <textarea id="comment" name="comment" rows="3" aria-describedby="comment-help"></textarea>
-            <p class="help" id="comment-help">Required when returning a claim.</p>
-          </div>
-
-          <div class="decision-actions">
+        <div id="claim-slot"></div>
+        <div class="panel decision" id="decision" hidden>
+          <label for="comment">Comment</label>
+          <textarea class="input" id="comment" rows="3" aria-describedby="comment-help"></textarea>
+          <p class="help" id="comment-help">Required when returning a claim.</p>
+          <div class="actions">
             <button class="button button--primary" id="approve-button" type="button">Approve claim</button>
-            <button class="button button--secondary button--danger" id="return-button" type="button">Return claim</button>
+            <button class="button button--danger" id="return-button" type="button">Return claim</button>
           </div>
-
-          <p class="error" id="decision-error" aria-live="polite" hidden></p>
+          <p class="error" id="decision-error" role="alert" hidden></p>
         </div>
-
-        <p class="status" id="decision-status" aria-live="polite"></p>
+        <div class="empty" id="all-done" hidden>
+          <p class="empty-title">You are all caught up</p>
+          <p class="empty-body">Decided claims leave the queue. Nothing else needs your call right now.</p>
+        </div>
       </section>
     </div>
   </main>
